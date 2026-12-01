@@ -111,6 +111,7 @@ namespace mrob{
 
         void evaluate_residuals() override;
         void evaluate_jacobians() override;
+        void evaluate_dr_dz() override;
 
     private:
         Mat31 get_odometry_prediction(Mat31 state, Mat31 motion);

@@ -34,6 +34,7 @@ Factor2Poses2d_diff::Factor2Poses2d_diff(const Mat31 &observation, std::shared_p
                                DiffFactor::robustFactorType robust_type):
         DiffFactor(3, 6, robust_type), obs_(observation), W_(obsInf)
 {
+    const Mat31 obsOriginal = observation;
     if (nodeOrigin->get_id() < nodeTarget->get_id())
     {
         neighbourNodes_.push_back(nodeOrigin);
@@ -41,16 +42,34 @@ Factor2Poses2d_diff::Factor2Poses2d_diff(const Mat31 &observation, std::shared_p
     }
     else
     {
-        // we reverse the order and simply invert the observation function (not always true)
+        // we reverse the order and invert the observation function
         neighbourNodes_.push_back(nodeTarget);
         neighbourNodes_.push_back(nodeOrigin);
+
+        // inverse of 2D pose: T^-1 = [R^T, -R^T t; 0, 1]
+        const double c = std::cos(obsOriginal(2)),
+                     s = std::sin(obsOriginal(2));
+
+        obs_ << -c*obsOriginal(0) - s*obsOriginal(1),
+                 s*obsOriginal(1) - c*obsOriginal(1),
+                 -obsOriginal(2); 
 
         // reverse observations to account for this
         obs_ = -observation;
     }
     if (updateNodeTarget)
     {
-        Mat31 dx = nodeOrigin->get_state() +  obs_ - nodeTarget->get_state();
+        // target = origin*observation, using the original (non-inverted) ibservation
+
+        const Mat31 stateOrigin = nodeOrigin->get_state();
+        const double c = std::cos(obsOriginal(2)),
+                     s = std::sin(obsOriginal(2));
+        Mat31 prediction;
+        prediction <<   stateOrigin(0) + c*obsOriginal(0)-s*obsOriginal(1),
+                        stateOrigin(1) + s*obsOriginal(0)+c*obsOriginal(1),
+                        stateOrigin(2) + obsOriginal(2);
+        
+         Mat31 dx = prediction - nodeTarget->get_state();
         nodeTarget->update(dx);
     }
 }
@@ -141,12 +160,26 @@ void Factor2Poses2dOdom_diff::evaluate_jacobians()
     // Get the position of node we are traversing from
     Mat31 node1 = get_neighbour_nodes()->at(0).get()->get_state();
 
-    auto s = -obs_(1) * std::sin(node1(2)), c = obs_(1) * std::cos(node1(2));
+    // the prediction uses theta+drot1, so the Jacobian must use the same angle
+    const double theta = node1(2) + obs_(0);
+
+    auto s = -obs_(1) * std::sin(theta), c = obs_(1) * std::cos(theta);
 
     // Jacobians for odometry model which are: G and -I
     J_ <<   1, 0, s,    -1, 0, 0,
             0, 1, c,    0, -1, 0,
             0, 0, 1,    0, 0, -1;
+}
+
+
+void Factor2Poses2dOdom_diff::evaluate_dr_dz()
+{
+    const Mat31 stateOrigin = get_neighbour_nodes()->at(0)->get_state();
+    const double theta =  stateOrigin(2) + obs_(0);
+
+    dr_dz_ << -obs_(1)*std::sin(theta),std::cos(theta),0,
+                obs_(1)*std::cos(theta),std::sin(theta),0,
+                1,0,1;
 }
 
 

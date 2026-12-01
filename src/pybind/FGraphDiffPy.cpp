@@ -77,11 +77,12 @@ public:
         this->add_node(n);
         return n->get_id();
     }
-    void add_factor_1pose_2d_diff(const py::EigenDRef<const Mat31> obs, uint_t nodeId, const py::EigenDRef<const Mat3> obsInvCov)
+    factor_id_t add_factor_1pose_2d_diff(const py::EigenDRef<const Mat31> obs, uint_t nodeId, const py::EigenDRef<const Mat3> obsInvCov)
     {
         auto n1 = this->get_node(nodeId);
         std::shared_ptr<mrob::DiffFactor> f(new mrob::Factor1Pose2d_diff(obs,n1,obsInvCov,robust_type_));
         this->add_factor(f);
+        return f->get_id();
     }
     factor_id_t add_factor_1pose_3d_diff(const SE3 &obs, uint_t nodeId, const py::EigenDRef<const Mat6> obsInvCov)
     {
@@ -91,13 +92,14 @@ public:
         return f->get_id();
     }
     
-    void add_factor_2poses_2d_diff(const py::EigenDRef<const Mat31> obs, uint_t nodeOriginId, uint_t nodeTargetId,
+    factor_id_t add_factor_2poses_2d_diff(const py::EigenDRef<const Mat31> obs, uint_t nodeOriginId, uint_t nodeTargetId,
             const py::EigenDRef<const Mat3> obsInvCov, bool updateNodeTarget)
     {
         auto nO = this->get_node(nodeOriginId);
         auto nT = this->get_node(nodeTargetId);
         std::shared_ptr<mrob::DiffFactor> f(new mrob::Factor2Poses2d_diff(obs,nO,nT,obsInvCov, updateNodeTarget,robust_type_));
         this->add_factor(f);
+        return f->get_id();
     }
     factor_id_t add_factor_2poses_3d_diff(const SE3 &obs, uint_t nodeOriginId, uint_t nodeTargetId,
             const py::EigenDRef<const Mat6> obsInvCov, bool updateNodeTarget)
@@ -108,12 +110,13 @@ public:
         this->add_factor(f);
         return f->get_id();
     }
-    void add_factor_2poses_2d_odom_diff(const py::EigenDRef<const Mat31> obs, uint_t nodeOriginId, uint_t nodeTargetId, const py::EigenDRef<const Mat3> obsInvCov)
+    factor_id_t add_factor_2poses_2d_odom_diff(const py::EigenDRef<const Mat31> obs, uint_t nodeOriginId, uint_t nodeTargetId, const py::EigenDRef<const Mat3> obsInvCov)
     {
         auto nO = this->get_node(nodeOriginId);
         auto nT = this->get_node(nodeTargetId);
         std::shared_ptr<mrob::DiffFactor> f(new mrob::Factor2Poses2dOdom_diff(obs,nO,nT,obsInvCov,true,robust_type_));//true is to update the node value according to obs
         this->add_factor(f);
+        return f->get_id();
     }
 
 private:
@@ -156,9 +159,9 @@ void init_FGraphDiff(py::module &m)
                     " - solutionTolerance: convergence criteria\n"
                     " - verbose: by default false. If you want output on optim, set to true.",
                     py::arg("method") =  FGraphDiffSolve::optimMethod::LM,
-                    py::arg("maxIters") = 20,
-                    py::arg("lambdaParam") = 1e-5,
-                    py::arg("solutionTolerance") = 1e-6,
+                    py::arg("maxIters") = 10,
+                    py::arg("lambdaParam") = 1e-6,
+                    py::arg("solutionTolerance") = 1e-2,
                     py::arg("verbose") = false)
             .def("chi2", &FGraphDiffSolve::chi2,
                     "Calculated the chi2 of the problem.\n"
@@ -221,7 +224,7 @@ void init_FGraphDiff(py::module &m)
                 .def("add_factor_2poses_3d_diff", &FGraphDiffPy::add_factor_2poses_3d_diff,
                             "Factors connecting 2 poses. If last input set to true (by default false), also updates the value of the target Node according to the new obs + origin node",
                             py::arg("obs"),
-                            py::arg("nodeOridingId"),
+                            py::arg("nodeOriginId"),
                             py::arg("nodeTargetId"),
                             py::arg("obsInvCov"),
                             py::arg("updateNodeTarget") = false)
