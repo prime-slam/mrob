@@ -36,6 +36,7 @@ Factor2Poses3d_diff::Factor2Poses3d_diff(const Mat4 &observation, std::shared_pt
         DiffFactor::robustFactorType robust_type):
         DiffFactor(6,12,robust_type), Tobs_(observation), W_(obsInf)
 {
+    const SE3 obsOriginal = Tobs_;
     if (nodeOrigin->get_id() < nodeTarget->get_id())
     {
         neighbourNodes_.push_back(nodeOrigin);
@@ -58,7 +59,7 @@ Factor2Poses3d_diff::Factor2Poses3d_diff(const Mat4 &observation, std::shared_pt
         // Updates the child node such that it matches the odometry observation
         // carefull on the reference frame that Tobs is expressed at the X_origin frame, hence this change:
         Mat4 TxOrigin = nodeOrigin->get_state();
-        nodeTarget->set_state( TxOrigin * Tobs_.T() );
+        nodeTarget->set_state( TxOrigin * obsOriginal.T() );
     }
 }
 
@@ -67,6 +68,7 @@ Factor2Poses3d_diff::Factor2Poses3d_diff(const SE3 &observation, std::shared_ptr
         DiffFactor::robustFactorType robust_type):
         DiffFactor(6,12, robust_type), Tobs_(observation), W_(obsInf)
 {
+    const SE3 obsOriginal = Tobs_;
     if (nodeOrigin->get_id() < nodeTarget->get_id())
     {
         neighbourNodes_.push_back(nodeOrigin);
@@ -81,7 +83,7 @@ Factor2Poses3d_diff::Factor2Poses3d_diff(const SE3 &observation, std::shared_ptr
         // Updates the child node such that it matches the odometry observation
         // carefull on the reference frame that Tobs is expressed at the X_origin frame, hence this change:
         Mat4 TxOrigin = nodeOrigin->get_state();
-        nodeTarget->set_state( TxOrigin * Tobs_.T() );
+        nodeTarget->set_state( TxOrigin * obsOriginal.T() );
     }
 }
 

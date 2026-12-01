@@ -27,6 +27,7 @@
 #include "mrob/factor_graph_diff_solve.hpp"
 
 #include <iostream>
+#include <stdexcept>
 #include <Eigen/SparseCore>
 #include <Eigen/SparseLU>
 #include <Eigen/SparseCholesky>
@@ -141,19 +142,22 @@ void FGraphDiffSolve::optimize_gauss_newton(bool useLambda)
 
     this->build_problem(useLambda);
 
-    // compute cholesky solution
+    // compute cholesky solution on a damped copy, so L_ keeps the true informaiton matrix
     time_profiles_.start();
+    SMatCol L_damped = L_;
     if (useLambda)
     {
         for (uint_t n = 0 ; n < N_; ++n)
         {
             if (optimMethod_ == LM)
-                L_.coeffRef(n,n) = lambda_ + diagL_(n);//Spherical
+                L_damped.coeffRef(n,n) = lambda_ + diagL_(n);//Spherical
             if (optimMethod_ == LM_ELLIPS)
-                L_.coeffRef(n,n) = (1.0 + lambda_)*diagL_(n);//Elipsoid
+                L_damped.coeffRef(n,n) = (1.0 + lambda_)*diagL_(n);//Elipsoid
         }
     }
-    cholesky.compute(L_);
+    cholesky.compute(L_damped);
+    if (cholesky.info() != Eigen::Success)
+        throw std::runtime_error("FGraphDiffSolve::optimize_gauss_newton: Cholesky factorization failed");
     time_profiles_.stop("Gauss Newton create Cholesky");
     time_profiles_.start();
     dx_ = cholesky.solve(b_);
@@ -207,7 +211,9 @@ uint_t FGraphDiffSolve::optimize_levenberg_marquardt(uint_t maxIters)
         }
 
         // 1.3) check for convergence
-        if (deltaChi2/currentChi2 < solutionTolerance_) //in ratio
+        // relative decrease, or absolute decrease (handles currentChi2 == 0)
+        if (deltaChi2 < solutionTolerance_ ||
+            (currentChi2 > 0.0 && deltaChi2/currentChi2< solutionTolerance_))
         {
             if (verbose_)
                 std::cout << "\nFGraphSolve::optimize_levenberg_marquardt: Converged Successfully" << std::endl;
@@ -222,16 +228,18 @@ uint_t FGraphDiffSolve::optimize_levenberg_marquardt(uint_t maxIters)
         //modelFidelity = deltaChi2 / (dx_.dot(b_) - 0.5*dx_.dot(L_* dx_));
         // Update, according to H.B. Nielson, Damping Parameter In Marquardt’s Method, Technical Report IMM-REP-1999-05, Dept. of Mathematical Modeling, Technical University Denmark
         // (J'J ) dx = J'r , so this is substituted.
-        modelFidelity = 2.0 * deltaChi2 / (dx_.dot(b_) - dx_.dot(lambda_ * diagL_.cwiseProduct(dx_)));
+        const matData_t modelDenominator = dx_.dot(b_) - dx_.dot(lambda_ * diagL_.cwiseProduct(dx_));
+
+        modelFidelity = (modelDenominator > 0.0) ? 2.0 * deltaChi2 / modelDenominator : -1.0;
         if (verbose_)
         {
-            std::cout << "model fidelity = " << modelFidelity << " and m_k = " << dx_.dot(b_) << std::endl;
+            std::cout << "model fidelity = " << modelFidelity << " and m_k = " << 0.5*modelDenominator << std::endl;
         }
 
         //3) update lambda
-        if (modelFidelity < sigma1)
+        if (modelFidelity < sigma1 || 2.0 - modelFidelity < sigma1)
             lambda_ *= beta1;
-        if (modelFidelity > sigma2)
+        if (modelFidelity > sigma2 || 2.0 - modelFidelity > sigma2)
             lambda_ *= beta2;
 
 
@@ -359,28 +367,27 @@ void FGraphDiffSolve::build_index_nodes_matrix()
 MatX FGraphDiffSolve::get_dx_dz()
 {
     // composing the gradient dr_dz for the problem
-    auto A = get_adjacency_matrix(); // has size |z| by |x|
-    // std::cout << "\nA = \n" << MatX(A) << std::endl;
+    const SMatCol A = get_adjacency_matrix(); // has size |z| by |x|
+    const SMatCol W = get_W_matrix();
 
-    auto b = get_vector_b();
-    // std::cout << "\nb =\n" << MatX(b) << std::endl;
+    const SMatCol info_matrix = get_information_matrix();
 
-    auto W = get_W_matrix();
-    // std::cout << "\nW =\n" << MatX(W) << std::endl;
+    const SMatRow dr_dz_full = get_dr_dz();
 
-    MatX info_matrix = get_information_matrix();
-    // std::cout << "\ninfo matrix =\n" << info_matrix << std::endl;
+    MatX d2_chi2_dzdx =  A.transpose() * W * dr_dz_full;
 
-    // build_dr_dz();
+    // solve L*dx_dz = -df/dz instead of explicitly inverting L
+    SimplicialLDLT<SMatCol,Lower,AMDOrdering<SMatCol::StorageIndex>> cholesky;
 
-    SMatRow dr_dz_full = get_dr_dz();
+    cholesky.compute(info_matrix);
 
-    MatX d2_chi2_dzdx;
-    d2_chi2_dzdx.resize(get_dimension_state(), get_dimension_obs());
+    if (cholesky.info() != Eigen::Success)
+        throw std::runtime_error("FGraphDiffSolve::get_dx_dz: inormation matrix is not positive definite");
 
-    d2_chi2_dzdx =  A.transpose() * W * dr_dz_full;
 
-    MatX dx_dz = -info_matrix.inverse()* d2_chi2_dzdx;    
+    // MatX dx_dz = -info_matrix.inverse()* d2_chi2_dzdx;
+    MatX dx_dz = -cholesky.solve(d2_chi2_dzdx);
+
 
     return dx_dz;
 }
@@ -488,18 +495,22 @@ void FGraphDiffSolve::build_adjacency()
 
         // 5) Get information matrix for every factor
         // For robust factors, here is where the robust weights should be applied
-        matData_t robust_weight = 1.0;
+        // matData_t robust_weight = 1.0;
+        const matData_t robust_weight = f->evaluate_robust_weight(std::sqrt(2.0*f->get_chi2()));
         for (uint_t l = 0; l < f->get_dim_obs(); ++l)
         {
-            // only iterates over the upper triangular part
+            // only iterates over the upper triangular part for W_
             for (uint_t k = l; k < f->get_dim_obs(); ++k)
             {
                 uint_t iRow = indFactorsMatrix[i] + l;
                 uint_t iCol = indFactorsMatrix[i] + k;
                 // Weights are then applied both to the residual and the Hessian by modifying the information matrix.
-                robust_weight = f->evaluate_robust_weight(std::sqrt(f->get_chi2()));
+                // robust_weight = f->evaluate_robust_weight(std::sqrt(f->get_chi2()));
                 W_.insert(iRow,iCol) = robust_weight * f->get_information_matrix()(l,k);
-                B_.insert(iRow,iCol) = f->get_dr_dz()(l, k);
+                // B_ is used as a full matrix in get_dx_dz(), so store both triangles
+                B_.insert(iRow,iCol) = robust_weight*f->get_dr_dz()(l, k);
+                if (l!=k)
+                    B_.insert(iCol,iRow) = robust_weight*f->get_dr_dz()(k,l);
 
             }
         }

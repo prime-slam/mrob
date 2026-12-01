@@ -153,7 +153,7 @@ public:
      * There is a conversion (implies copy) from Row to Col-convention (which is what np.array needs)
      * TODO If true, it re-evaluates the problem
      */
-    SMatCol get_W_matrix() { return W_;}
+    SMatCol get_W_matrix() { return SMatCol(W_.selfadjointView<Eigen::Upper>());}
     /**
      * Returns a copy to the processed residuals in state space b = A'Wr.
      * TODO If true, it re-evaluates the problem

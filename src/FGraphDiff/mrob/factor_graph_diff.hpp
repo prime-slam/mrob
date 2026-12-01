@@ -77,6 +77,7 @@ public:
      */
     std::shared_ptr<DiffFactor>& get_factor(factor_id_t key);
 
+    factor_id_t number_factors() {return factors_.size();};
     factor_id_t number_diff_factors() {return diff_factors_.size();};
 
     void print(bool complete = false) const override;
